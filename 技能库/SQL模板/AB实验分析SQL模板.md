@@ -470,4 +470,4 @@ first_report_time之后，以保留通常早于AB命中上报的“启动”等�
 | `dw_dws.dws_eorder_eorder_d_his_combine` | 订单表（[[企业沉淀/数据字典/dws_eorder_eorder_d_his_combine]]） |
 | `dw_dim.dim_con_test_template_d_his` | 实验模板维度（字典待补全） |
 
-关联：[[技能库索引]] · [[企业沉淀/数据字典/数据字典索引]] · [[业务分析/03-日常SQL/SQL分析模式参考]] · [[技能库/SQL经验库]]
+关联：[[技能库索引]] · [[企业沉淀/数据字典/数据字典索引]] · [[SQL经验库]] · [[SQL经验库]]

@@ -63,7 +63,100 @@ merchant_type = 0                -- 瑞幸即享自营口径，排除POP第三�
 ```
 
 ## 表结构速查
-- 完整字段见 [[数据字典索引]]
+
+> 完整字段见 [[数据字典索引]]。下面只列**取数时最常用的表 + 关键枚举**，避免每次翻字典。
+
+### 订单表（电商/自营）
+
+`dw_dws.dws_eorder_eorder_d_his_combine`
+
+| 字段 | 枚举 / 说明 |
+|:--|:--|
+| `merchant_type` | **0 自营** / 1 代销 / 2 POP |
+| `sales_model` | 1 普通 / 2 众筹 / 3 预售 |
+| `eorder_type` | 1 电商 / 2 卡券 / 3 供应商 |
+| `payment_status` | 10 待付 / 20 部分 / 30 已付 |
+| `eorder_status` | 1 待付款 / 2 待发货 / 3 待收货 / 4 交易关闭 / 5 订单取消 / 6 取消售后中 / 7 部分退款 / 8 已签收 / 9 已签收售后中 / 10 已完成 |
+
+**有效口径**：`merchant_type = 0` + `eorder_status IN ('2','3','7','8','9','10')` + `total_ecmdty_payable_money <> 0`
+
+### 埋点 / 事件
+
+| 表 | 用途 |
+|:--|:--|
+| `ods_log.t_hmonitor_track_event` | 用户行为原始全量（页面浏览、点击、自定义事件）|
+| `dw_dwd.fact_dwd_log_c_start_retention_detail_d_inc` | App 启动 / 留存明细 |
+| `dw_dwd.fact_dwd_log_c_luckinpop_detail_d_inc` | 电商埋点（`event_code` + `prop_data` JSON 扩展）|
+| `dw_dwd.fact_dwd_log_c_menu_cmdty_detail_d_inc` | 门店菜单 / 商品曝光点击 |
+
+### AB 实验
+
+| 表 | 用途 |
+|:--|:--|
+| `dw_dim.dim_con_test_template_d_his` | AB 实验模板维度 |
+| `dw_dwm.dwm_mg_log_abtest_user_d_1d` | **真实命中**用户日表（真实上报口径，**不要用 ADS 预分配表**）|
+
+### 门店订单
+
+`dw_dwm.dwm_mg_order_cmdty_market_wide_d_view` — 门店订单商品行 + 一~四级渠道
+
+**有效口径**：`order_status = 50` + `order_cmdty_situation <> 2`（排除损耗）
+
+渠道四级字段取值见 [[渠道层级总览]]；🔴 一单可带多个渠道值，统计前必须按订单钉唯一渠道。
+
+### RTD 扫码活动
+
+`lucky_epromotion.t_rtd_cap_participate_log`（扫码参与）· `t_rtd_cap_activity_record_user_line`（中奖头表）· `t_rtd_cap_activity_prize`（奖品行配置）· `t_rtd_redpack_user_instance`（红包实例）
+
+---
+
+## 分析范式（五种常用模式）
+
+> 取数前先确定用哪种范式，别每次都重新设计结构。
+
+### 1. 用户生命周期分群
+
+```
+新客：首单落在本周期内
+留存：过去 3 个月内有订单
+回流：有历史订单但过去 3 个月无订单
+```
+
+⚠️ 跨月窗口必须按 `min(ym)` 对用户去重，否则同一人在两月各出现一次、被算两遍。
+
+### 2. 曝光 → 点击 → 下单漏斗（session 级归因）
+
+用 `session_id` 替代宽松的 `mem_id + date` 匹配，减少跨活动污染。
+
+⚠️ **`session_id` 只存在于前端事件表**，后端订单表没有。所以曝光→点击能精确归因，点击→下单仍要退回 `mem_id + 时间窗口`。
+
+### 3. 渠道 → 商城 → 下单漏斗（同天）
+
+```
+自然流量 app_start → 进入即享商城页面 → 同天下单
+```
+
+### 4. RTD 扫码复购分析
+
+常用指标：扫码人数/次数、中奖人数、选择膨胀人数、红包费用。
+
+### 5. AB 实验真实命中 × 埋点漏斗
+
+真实命中人群（`dwm_mg_log_abtest_user_d_1d`）∩ 埋点行为（同天 + 同人 + 同平台）→ 天 × 实验组输出各环节 UV + 点击率。
+
+完整模板见 [[AB实验分析SQL模板]]。
+
+---
+
+## 常见陷阱（取数前过一遍）
+
+| # | 陷阱 | 正确做法 |
+|:-:|:--|:--|
+| 1 | **`NOT IN` 遇 NULL 返回空集** | `col NOT IN ('a','b')` 在 `col = NULL` 时一行都不返回 → 用 `(col IS NULL OR col NOT IN (...))` |
+| 2 | **`datediff` 遇 NULL** | LEFT JOIN 下 `datediff(NULL, date)` 返回 NULL → 用 `coalesce(datediff(...), 999)` 推出范围 |
+| 3 | **LEFT JOIN 链丢日期条件** | `t_mall LEFT JOIN t_order ON mem_id` 不加日期条件会让订单被 N 倍放大 → **必须同时 join `mem_id` 和 `date`** |
+| 4 | **订单子查询分区硬编码** | 事件表和订单表 join 时，订单表 `dt` 用日期范围参数，不要写 `date_sub(current_date(),1)` |
+
 ---
 
 ## 🔧 对话修正记录

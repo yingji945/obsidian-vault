@@ -35,7 +35,7 @@ source: 用户提供 @ 2026-08-26
 
 ## 典型 SQL
 
-完整 AB 实验分析模板见：[[技能库/AB实验分析SQL模板]]
+完整 AB 实验分析模板见：[[AB实验分析SQL模板]]
 
 ```sql
 -- 真实命中UV：天 × 实验 × 实验组 去重人数
@@ -56,4 +56,4 @@ group by 1,2,3,4
 | [[fact_dwd_log_c_luckinpop_detail_d_inc]] | 电商埋点（商详/弹窗） |
 | `dim_con_test_template_d_his` | 实验模板维度（字典待补全） |
 
-关联：[[数据字典索引]] · [[技能库/AB实验分析SQL模板]]
+关联：[[数据字典索引]] · [[AB实验分析SQL模板]]

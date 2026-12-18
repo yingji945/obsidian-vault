@@ -1,6 +1,6 @@
 ---
 created: 2026-10-12
-updated: 2026-10-12
+updated: 2026-12-18
 tags: [企业, 数据字典, 门店业务域, 门店订单, DWM, 渠道归因]
 field_status: ✅ 完整（164/164 字段类型已确定）
 source: 用户提供（2026-10-12）：SELECT 字段列表 + 物化视图加工 SQL
@@ -192,7 +192,7 @@ end as new_user_pay_money
 | 57 | `shop_id` | `bigint` | 门店id |
 | 58 | `shop_no` | `string` | 门店编号 |
 | 59 | `shop_name` | `string` | 门店名称 |
-| 60 | `shop_type` | `int` | 门店类型 |
+| 60 | `shop_type` | `int` | **门店场景**：1 写字楼 / 2 商场 / 3 医院 / 4 学校 / 5 临街商铺 / 6 交通枢纽 / 7 生活社区 / 12 技术专用实验店 / 99 其他 |
 | 61 | `shop_level` | `int` | 门店层级:快取店/悠享店/外卖厨房/快闪店/瑞即购/企业内部店/旗舰店 |
 | 62 | `shop_price_level` | `bigint` | 商品价位级别 |
 | 63 | `coop_pattern_code` | `string` | 运营合作模式主数据编号：直营，代理 |
@@ -335,10 +335,12 @@ end as new_user_pay_money
 | 4 | **多币种**：`currency` + `month_exchange_rate`；`new_user_pay_money` 在**抖音**渠道会乘汇率（跨境/三方场景） |
 | 5 | **金额分层**：定价（`cmdty_origin_amt`）→ 应付（`cmdty_payable_amt`）→ 应该付（`cmdty_should_amt` = 应付 − 优惠券）→ 实付（`cmdty_pay_amt`）→ 收入（`cmdty_income_amt` = 结算收入）。做优惠/ROI 分析前先定位口径 |
 | 6 | **周边商品**（`one_category_name = '周边商品'`）在 `new_*` 口径下分摊额=0，且 `order_category_cnt` 是「非周边商品数」 |
-| 7 | 枚举汇总（来自字段注释）：`order_cmdty_situation` 1正常/2损耗/3换货 · `order_type` 外卖/自取/自助 · `exp_disp_type` 1配送人接单/2门店指派（预留） · `pay_from` 微信/支付宝/银联（配置中心） · `group_order` 0普通/1拼单 · `shop_level` 快取店/悠享店/外卖厨房/快闪店/瑞即购/企业内部店/旗舰店 · `coop_pattern` 直营/代理 · `city_tier` 0新一线/1一线/2二线/3三线/4四线 · `cmdty_mode` 现制/外购 · `package_type` 1自营套餐/2渠道套餐 · `package_sub_type` 1预存套餐 · `voucher_type` 1优惠券/2咖啡库券/3阶梯次卡 · `is_custome`/`is_gift` 0否/1是 |
+| 7 | 枚举汇总（来自字段注释）：`order_cmdty_situation` 1正常/2损耗/3换货 · `order_type` 外卖/自取/自助 · `exp_disp_type` 1配送人接单/2门店指派（预留） · `pay_from` 微信/支付宝/银联（配置中心） · `group_order` 0普通/1拼单 · `shop_level` 快取店/悠享店/外卖厨房/快闪店/瑞即购/企业内部店/旗舰店 · `coop_pattern` 注释写直营/代理、**实测为自营/联营** · `city_tier` 0新一线/1一线/2二线/3三线/4四线 · `cmdty_mode` 现制/外购 · `package_type` 1自营套餐/2渠道套餐 · `shop_type` 1写字楼/2商场/3医院/4学校/5临街商铺/6交通枢纽/7生活社区/12技术专用实验店/99其他 · `package_sub_type` 1预存套餐 · `voucher_type` 1优惠券/2咖啡库券/3阶梯次卡 · `is_custome`/`is_gift` 0否/1是 |
 | 8 | **渠道四层 + 三方场域**：`first~fourth_channel_*` 来自两处（`cb` 提供 fourth、`cl` 提供一二三级），做渠道归因时注意字段来源不同表 |
 | 9 | 🔴 **一单可带多个渠道值**：实测私域有 2,437 单同时带「交易渠道」和「引流渠道」两个 `second_channel_name` → **二级加总 > 一级去重**。统计订单量前必须 `group by dt, order_id` + `MAX(channel_name)` 钉唯一渠道，否则虚高。详见 [[渠道层级总览]] |
 | 10 | 🎯 **套餐类型有正式字段**：`package_type` = **1自营套餐 / 2渠道套餐**。区分「私域自有套餐（PF，`package_type=1`）」和「外卖渠道套餐（CHPF，`package_type=2`）」**优先用这个字段**，不要用 `package_code LIKE 'PF%' / 'CHPF%'` 前缀匹配 |
+| 11 | 🎯 **门店场景用 `shop_type`**（2026-12-18 确认码表）：**1 写字楼 / 2 商场 / 3 医院 / 4 学校 / 5 临街商铺 / 6 交通枢纽 / 7 生活社区 / 12 技术专用实验店 / 99 其他**。做「商场/交通枢纽/写字楼」这类场景分析**直接按它分组，不要用 `shop_name` 关键字猜**——「XX广场」「XX中心」会被误判 |
+| 12 | ⚠️ **`coop_pattern_name` 注释写「直营/代理」，实测值是「自营/联营」**（杭州 2026-12-09：自营 1,122 家 / 联营 28 家）。照注释写 `= '直营'` 会返回 0 行 |
 
 ---
 

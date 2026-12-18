@@ -182,7 +182,7 @@ count(distinct if(is_inst_menu_bw = 1 and is_inst_menu_ck = 1
 | 1 | **完整 DDL**（字段全集 + 类型）| Doris 引擎下 `SHOW CREATE TABLE dw_drs_ads.ads_inst_mem_dept_behavior_d_1d_uniq`（注意：平台只支持 select/with/explain，`show` 可能不可用，需从元数据平台取）|
 | 2 | **字段总数确认** | 当前反推 26~27 个，需核定 |
 | 3 | **`cmdty_income_pay_amt` 的定位** | 是全品类人级金额，还是本表实际不存在该字段？|
-| 4 | **`order_type` / `shop_level` 枚举** | 枚举值未知 |
+| 4 | **`order_type` / `shop_level` 枚举** | `order_type` 已确认：**1=外卖 / 2=自取**（2026-12-18）。`shop_level` 仍未知 |
 
 ---
 

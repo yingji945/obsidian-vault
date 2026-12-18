@@ -117,7 +117,7 @@ end as new_user_pay_money
 | 7 | `order_status` | `int` | 订单状态 |
 | 8 | `order_origin` | `int` | 订单来源 |
 | 9 | `order_channel` | `int` | 订单渠道 |
-| 10 | `order_type` | `int` | 订单类型:外卖订单/自取订单/ 自助订单 |
+| 10 | `order_type` | `int` | 订单类型:外卖订单/自取订单/ 自助订单 —— **实测码值：`1` = 外卖、`2` = 自取**（`3` 疑为自助，未见；2026-12-18 由配送费反推确认）|
 | 11 | `actual_order_type` | `int` | 实际订单类型 |
 | 12 | `order_cmdty_situation` | `int` | 商品情况 参见枚举 1正常 2损耗 3换货 |
 
@@ -335,12 +335,14 @@ end as new_user_pay_money
 | 4 | **多币种**：`currency` + `month_exchange_rate`；`new_user_pay_money` 在**抖音**渠道会乘汇率（跨境/三方场景） |
 | 5 | **金额分层**：定价（`cmdty_origin_amt`）→ 应付（`cmdty_payable_amt`）→ 应该付（`cmdty_should_amt` = 应付 − 优惠券）→ 实付（`cmdty_pay_amt`）→ 收入（`cmdty_income_amt` = 结算收入）。做优惠/ROI 分析前先定位口径 |
 | 6 | **周边商品**（`one_category_name = '周边商品'`）在 `new_*` 口径下分摊额=0，且 `order_category_cnt` 是「非周边商品数」 |
-| 7 | 枚举汇总（来自字段注释）：`order_cmdty_situation` 1正常/2损耗/3换货 · `order_type` 外卖/自取/自助 · `exp_disp_type` 1配送人接单/2门店指派（预留） · `pay_from` 微信/支付宝/银联（配置中心） · `group_order` 0普通/1拼单 · `shop_level` 快取店/悠享店/外卖厨房/快闪店/瑞即购/企业内部店/旗舰店 · `coop_pattern` 注释写直营/代理、**实测为自营/联营** · `city_tier` 0新一线/1一线/2二线/3三线/4四线 · `cmdty_mode` 现制/外购 · `package_type` 1自营套餐/2渠道套餐 · `shop_type` 1写字楼/2商场/3医院/4学校/5临街商铺/6交通枢纽/7生活社区/12技术专用实验店/99其他 · `package_sub_type` 1预存套餐 · `voucher_type` 1优惠券/2咖啡库券/3阶梯次卡 · `is_custome`/`is_gift` 0否/1是 |
+| 7 | 枚举汇总（来自字段注释）：`order_cmdty_situation` 1正常/2损耗/3换货 · `order_type` **实测 1=外卖 / 2=自取**（注释写外卖/自取/自助，3 未见） · `exp_disp_type` 1配送人接单/2门店指派（预留） · `pay_from` 微信/支付宝/银联（配置中心） · `group_order` 0普通/1拼单 · `shop_level` 快取店/悠享店/外卖厨房/快闪店/瑞即购/企业内部店/旗舰店 · `coop_pattern` 注释写直营/代理、**实测为自营/联营** · `city_tier` 0新一线/1一线/2二线/3三线/4四线 · `cmdty_mode` 现制/外购 · `package_type` 1自营套餐/2渠道套餐 · `shop_type` 1写字楼/2商场/3医院/4学校/5临街商铺/6交通枢纽/7生活社区/12技术专用实验店/99其他 · `package_sub_type` 1预存套餐 · `voucher_type` 1优惠券/2咖啡库券/3阶梯次卡 · `is_custome`/`is_gift` 0否/1是 |
 | 8 | **渠道四层 + 三方场域**：`first~fourth_channel_*` 来自两处（`cb` 提供 fourth、`cl` 提供一二三级），做渠道归因时注意字段来源不同表 |
 | 9 | 🔴 **一单可带多个渠道值**：实测私域有 2,437 单同时带「交易渠道」和「引流渠道」两个 `second_channel_name` → **二级加总 > 一级去重**。统计订单量前必须 `group by dt, order_id` + `MAX(channel_name)` 钉唯一渠道，否则虚高。详见 [[渠道层级总览]] |
 | 10 | 🎯 **套餐类型有正式字段**：`package_type` = **1自营套餐 / 2渠道套餐**。区分「私域自有套餐（PF，`package_type=1`）」和「外卖渠道套餐（CHPF，`package_type=2`）」**优先用这个字段**，不要用 `package_code LIKE 'PF%' / 'CHPF%'` 前缀匹配 |
 | 11 | 🎯 **门店场景用 `shop_type`**（2026-12-18 确认码表）：**1 写字楼 / 2 商场 / 3 医院 / 4 学校 / 5 临街商铺 / 6 交通枢纽 / 7 生活社区 / 12 技术专用实验店 / 99 其他**。做「商场/交通枢纽/写字楼」这类场景分析**直接按它分组，不要用 `shop_name` 关键字猜**——「XX广场」「XX中心」会被误判 |
 | 12 | ⚠️ **`coop_pattern_name` 注释写「直营/代理」，实测值是「自营/联营」**（杭州 2026-12-09：自营 1,122 家 / 联营 28 家）。照注释写 `= '直营'` 会返回 0 行 |
+| 13 | 🎯 **`order_type` 实测码值：`1` = 外卖、`2` = 自取**（2026-12-18 确认方式：`1` 有配送费收入、单均实付 14.16；`2` 配送费恒为 0、单均 11.25。注释只写「外卖/自取/自助」不给码值，`3` 疑为自助、数据中未见）|
+| 14 | 🎯 **外卖是即享主战场**：外卖单只占 23.8%，却贡献 52.1% 的即享件数；连带率 外卖 0.69% vs 自取 0.19%（**3.63 倍**）。做即享分析必须区分 `order_type`，混在一起会被渠道结构污染 |
 
 ---
 

@@ -551,6 +551,63 @@ group by `first_channel_name`
 
 实测（2026-12-23）：公域 2,118,611 单 / 855,680 人、私域 5,431,729 单 / 1,845,504 人，**`mem_id` 空值均为 0** → 按人分渠道组可行。
 
+### 7.5 SQL 3 · 候选饮品的价格画像（成本代理，不给成本数也能算「我方投入」）
+
+> ⚠️ **没有成本/毛利数据**。这里用「件均实付」当**投入代理**（保守、偏高）；对外只能叫「投入 / 让利」，**不能叫「成本」**。
+> ⚠️ 赠品由用户运营（即享侧）出钱、不进饮品侧账 → **不要算「占饮品实付的比例」**（饮品不会因此少收），只算「我方花了多少」。
+
+```sql
+with base as (
+    select o.`cmdty_code`                            as `code`
+         , max(o.`cmdty_name`)                       as `nm`
+         , max(o.`three_category_name`)              as `cat`
+         , sum(o.`cmdty_sale_cnt`)                   as `cnt`
+         , count(distinct o.`order_id`)              as `ord`
+         , max(o.`cmdty_origin_amt`)                 as `price_list`
+         , sum(coalesce(o.`cmdty_pay_amt`, 0))       as `pay`
+         , sum(coalesce(o.`new_user_pay_money`, 0))  as `pay_new`
+    from dw_dwm.dwm_mg_order_cmdty_market_wide_d_view o
+    where o.`dt` between '2026-12-01' and '2026-12-21'
+      and o.`order_status` = 50
+      and o.`order_cmdty_situation` <> 2
+      and o.`city_name` = '杭州'
+      and o.`coop_pattern_name` = '自营'
+      and o.`cmdty_code` in (
+            'SP2277','SP2278','SP2077','SP3446','SP3445',
+            'SP4466','SP3256','SP4471','SP4155','SP4437',   -- 10 款推荐饮品
+            'SP4386','SP4469'                                -- 要送出去的咖啡液（成本代理）
+          )
+    group by o.`cmdty_code`
+),
+gift as (
+    select round(sum(`pay`) / nullif(sum(`cnt`), 0), 2) as `咖啡液件均实付`
+         , round(max(`price_list`), 2)                   as `咖啡液定价`
+    from base
+    where 1 = 1 and `code` in ('SP4386','SP4469')
+)
+select b.`code`                                     as `商品编码`
+     , b.`nm`                                       as `商品名称`
+     , b.`cat`                                      as `三级分类`
+     , b.`cnt`                                      as `件数`
+     , round(b.`cnt` / 21.0, 1)                     as `日均件数`
+     , b.`ord`                                      as `订单数`
+     , round(b.`price_list`, 2)                     as `定价`
+     , round(b.`pay`     / nullif(b.`cnt`, 0), 2)   as `件均实付`
+     , round(b.`pay_new` / nullif(b.`cnt`, 0), 2)   as `件均用户实付`
+     , round(b.`pay` / nullif(b.`cnt`, 0) / nullif(b.`price_list`, 0) * 100, 1) as `实付折扣率_pct`
+     , g.`咖啡液定价`                                as `咖啡液定价`
+     , g.`咖啡液件均实付`                             as `送出成本代理`
+from base b
+cross join gift g
+where 1 = 1
+  and b.`code` in ('SP2277','SP2278','SP2077','SP3446','SP3445',
+                   'SP4466','SP3256','SP4471','SP4155','SP4437')
+order by `件均实付` desc
+```
+
+**实测（2026-12-23）**：10 款 定价 22~25 元、件均实付 9.51~13.27 元、实付折扣率 41.3%~57.9%；**咖啡液件均实付 3.05、定价 4.90**。
+**口径提醒**：3.05（21 天 / 杭州自营全部门店 / SP4386+SP4469 合并 / `cmdty_pay_amt`）与 [[杭州进店即享售卖分析-2026年12月]] 附 C 的 2.79（15 天 / 215 家即享店 / 单 SP4386 / `new_user_pay_money`）**不是一套，不能混用**。
+
 ---
 
 > 关联：[[SQL经验库]] · [[门店即享渠道价值评估-SP4386]] · [[运营数据分析方法论]] · [[数据字典索引]] · [[杭州进店即享售卖分析-2026年12月]]

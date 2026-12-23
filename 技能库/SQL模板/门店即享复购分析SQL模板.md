@@ -1,7 +1,7 @@
 ---
 created: 2026-11-18
-updated: 2026-11-18
-tags: [技能库, SQL模板, 门店即享, 复购分析, 漏斗]
+updated: 2026-12-23
+tags: [技能库, SQL模板, 门店即享, 复购分析, 漏斗, 渠道, 交叉分析]
 ---
 
 # 门店即享复购分析 · SQL 模板
@@ -382,4 +382,175 @@ where 1 = 1
 
 ---
 
-> 关联：[[SQL经验库]] · [[门店即享渠道价值评估-SP4386]] · [[运营数据分析方法论]] · [[数据字典索引]]
+## 七、即享买家 × 门店饮品交叉（当天同买 · 公域 / 私域 / 总体）
+
+> **场景**：「买饮品送咖啡液」套组选品 / 即享买家的饮品口味画像。2026-12-23 实战（结论见 [[杭州进店即享售卖分析-2026年12月]] 附 D）。
+> **口径要点**：窗口 21 天（`2026-12-01~12-21`）、咖啡液 `cmdty_code in ('SP4386','SP4469')`、饮品 `one_category_name = '饮品'`、**同一天同一个人**既有咖啡液又有饮品；分组按**人**、渠道用 `first_channel_name`，**「总体」是公域∪私域的并集（不是交集）**。
+
+### 7.1 三条必须守的规则
+
+| # | 规则 | 为什么 |
+|:-:|:--|:--|
+| 1 | 订单级先 `group by dt, order_id` + `max(first_channel_name)` 钉唯一渠道 | 一单可带多个渠道值（私域尤甚），不钉会把订单算多次 → [[渠道层级总览]] §三 |
+| 2 | 「当天同买」= **同 `mem_id` + 同 `dt`**，不是同 `order_id` | 同一天可能下两张单（外卖一张、自提一张）；用 `mem_id+dt` 聚合再筛才有意义 |
+| 3 | 「总体」要 `UNION ALL` 展开成「并集」行 | 三组分法是「公域 / 私域 / 总体」，不是「公域 / 私域 / 都有」——交集那 10 人（0.34%）既属于公域也属于私域，也属于总体 |
+
+### 7.2 SQL 1 · 三组规模（人数 / 件数 / 人均）
+
+```sql
+with ord as (
+    select o.`dt`, o.`order_id`
+         , max(o.`mem_id`)                                                       as `mem_id`
+         , max(o.`first_channel_name`)                                           as `l1`
+         , max(case when o.`cmdty_code` in ('SP4386','SP4469') then 1 else 0 end) as `has_inst`
+         , max(case when o.`one_category_name` = '饮品'        then 1 else 0 end) as `has_drink`
+         , sum(case when o.`cmdty_code` in ('SP4386','SP4469') then o.`cmdty_sale_cnt` else 0 end) as `inst_cnt`
+         , sum(case when o.`one_category_name` = '饮品'        then o.`cmdty_sale_cnt` else 0 end) as `drink_cnt`
+    from dw_dwm.dwm_mg_order_cmdty_market_wide_d_view o
+    where o.`dt` between '2026-12-01' and '2026-12-21'
+      and o.`order_status` = 50
+      and o.`order_cmdty_situation` <> 2
+      and o.`city_name` = '杭州'
+      and o.`coop_pattern_name` = '自营'
+    group by o.`dt`, o.`order_id`
+),
+mem_day0 as (
+    select `mem_id`, `dt`, max(`has_inst`) as `hi`, max(`has_drink`) as `hd`
+    from ord
+    where 1 = 1 and `mem_id` is not null and `mem_id` <> 0
+    group by `mem_id`, `dt`
+),
+mem_day as (                       -- 谁在哪一天「当天既买咖啡液又买饮品」
+    select `mem_id`, `dt` from mem_day0 where 1 = 1 and `hi` = 1 and `hd` = 1
+),
+mem_tag as (                       -- 按「咖啡液订单」的渠道给每个人打标
+    select `mem_id`
+         , max(case when `l1` = '公域' then 1 else 0 end) as `买过公域`
+         , max(case when `l1` = '私域' then 1 else 0 end) as `买过私域`
+    from ord
+    where 1 = 1 and `has_inst` = 1
+      and `mem_id` is not null and `mem_id` <> 0
+      and `mem_id` in (select `mem_id` from mem_day)
+    group by `mem_id`
+),
+grp as (                           -- 按人展开：公域 / 私域 / 总体（并集）
+    select `mem_id`, '1 公域' as `组别` from mem_tag where 1 = 1 and `买过公域` = 1
+    union all
+    select `mem_id`, '2 私域' as `组别` from mem_tag where 1 = 1 and `买过私域` = 1
+    union all
+    select `mem_id`, '3 总体' as `组别` from mem_tag where 1 = 1
+),
+day_agg as (
+    select `mem_id`, `dt`, sum(`inst_cnt`) as `inst_cnt`, sum(`drink_cnt`) as `drink_cnt`
+    from ord where 1 = 1 group by `mem_id`, `dt`
+)
+select g.`组别`
+     , count(distinct g.`mem_id`) as `会员数`
+     , sum(c.`inst_cnt`)          as `咖啡液件数`
+     , sum(c.`drink_cnt`)         as `饮品件数`
+     , round(sum(c.`inst_cnt`)  * 1.0 / nullif(count(distinct g.`mem_id`), 0), 2) as `人均咖啡液件`
+     , round(sum(c.`drink_cnt`) * 1.0 / nullif(count(distinct g.`mem_id`), 0), 2) as `人均饮品件`
+from grp g
+join mem_day m on g.`mem_id` = m.`mem_id`
+join day_agg c on m.`mem_id` = c.`mem_id` and m.`dt` = c.`dt`
+where 1 = 1
+group by g.`组别`
+order by g.`组别`
+```
+
+**自检**：`3 总体` 会员数 = `1 公域` + `2 私域` − 交集；件数同理。实测 1,004 + 1,936 − 2,930 = 10 人（交集）。
+
+### 7.3 SQL 2 · 当天同买的饮品结构（三组 · 商品级）
+
+```sql
+with ord as (
+    select o.`dt`, o.`order_id`
+         , max(o.`mem_id`) as `mem_id`, max(o.`first_channel_name`) as `l1`
+         , max(case when o.`cmdty_code` in ('SP4386','SP4469') then 1 else 0 end) as `has_inst`
+         , max(case when o.`one_category_name` = '饮品'        then 1 else 0 end) as `has_drink`
+    from dw_dwm.dwm_mg_order_cmdty_market_wide_d_view o
+    where o.`dt` between '2026-12-01' and '2026-12-21'
+      and o.`order_status` = 50 and o.`order_cmdty_situation` <> 2
+      and o.`city_name` = '杭州' and o.`coop_pattern_name` = '自营'
+    group by o.`dt`, o.`order_id`
+),
+mem_day0 as (
+    select `mem_id`, `dt`, max(`has_inst`) as `hi`, max(`has_drink`) as `hd`
+    from ord where 1 = 1 and `mem_id` is not null and `mem_id` <> 0
+    group by `mem_id`, `dt`
+),
+mem_day as (select `mem_id`, `dt` from mem_day0 where 1 = 1 and `hi` = 1 and `hd` = 1),
+mem_tag as (
+    select `mem_id`
+         , max(case when `l1` = '公域' then 1 else 0 end) as `买过公域`
+         , max(case when `l1` = '私域' then 1 else 0 end) as `买过私域`
+    from ord
+    where 1 = 1 and `has_inst` = 1
+      and `mem_id` is not null and `mem_id` <> 0
+      and `mem_id` in (select `mem_id` from mem_day)
+    group by `mem_id`
+),
+grp as (
+    select `mem_id`, '1 公域' as `组别` from mem_tag where 1 = 1 and `买过公域` = 1
+    union all
+    select `mem_id`, '2 私域' as `组别` from mem_tag where 1 = 1 and `买过私域` = 1
+    union all
+    select `mem_id`, '3 总体' as `组别` from mem_tag where 1 = 1
+),
+drink as (                       -- 🔴 join mem_day：只取「当天同买」那天的饮品
+    select o.`mem_id`, o.`cmdty_code`
+         , max(o.`cmdty_name`)          as `cmdty_name`
+         , max(o.`three_category_name`) as `三级分类`
+         , sum(o.`cmdty_sale_cnt`)      as `件数`
+         , count(distinct o.`order_id`) as `订单数`
+    from dw_dwm.dwm_mg_order_cmdty_market_wide_d_view o
+    join mem_day m on o.`mem_id` = m.`mem_id` and o.`dt` = m.`dt`
+    where o.`dt` between '2026-12-01' and '2026-12-21'
+      and o.`order_status` = 50 and o.`order_cmdty_situation` <> 2
+      and o.`city_name` = '杭州' and o.`coop_pattern_name` = '自营'
+      and o.`one_category_name` = '饮品'
+    group by o.`mem_id`, o.`cmdty_code`
+),
+denom as (
+    select g.`组别`, sum(d.`件数`) as `组总件数`
+    from drink d join grp g on d.`mem_id` = g.`mem_id`
+    where 1 = 1 group by g.`组别`
+)
+select g.`组别`
+     , d.`cmdty_code`                                                as `商品编码`
+     , max(d.`cmdty_name`)                                           as `商品名称`
+     , max(d.`三级分类`)                                              as `三级分类`
+     , sum(d.`件数`)                                                  as `饮品件数`
+     , count(distinct d.`mem_id`)                                     as `购买人数`
+     , round(sum(d.`件数`) * 100.0 / nullif(max(n.`组总件数`), 0), 2)  as `组内占比_pct`
+from drink d
+join grp g on d.`mem_id` = g.`mem_id`
+join denom n on g.`组别` = n.`组别`
+where 1 = 1
+group by g.`组别`, d.`cmdty_code`, n.`组别`
+order by `饮品件数` desc
+```
+
+**自检**：这张表的件数合计必须**等于 SQL 1 的「饮品件数」列**（实测 1,660 / 2,990 / 4,622）—— 对得上才证明「当天」限定生效。
+
+**⚠️ 去掉 `join mem_day`、改成 `mem_id in (select mem_id from mem_day)` 就变成「窗口内全部饮品」口径**：件数会从 4,622 涨到 19,759（约 4.3 倍），因为只有 ~1/4 的饮品是当天同买的。**两个口径不能混用，表头写清是哪一个。**
+
+### 7.4 探针：先确认公域单有没有 `mem_id`
+
+```sql
+select `first_channel_name`
+     , count(distinct `order_id`)                                         as `订单数`
+     , count(distinct `mem_id`)                                           as `会员数`
+     , sum(case when `mem_id` is null or `mem_id` = 0 then 1 else 0 end) as `mem_id为空行数`
+from dw_dwm.dwm_mg_order_cmdty_market_wide_d_view
+where `dt` between '2026-12-01' and '2026-12-21'
+  and `order_status` = 50 and `order_cmdty_situation` <> 2
+  and `city_name` = '杭州' and `coop_pattern_name` = '自营'
+group by `first_channel_name`
+```
+
+实测（2026-12-23）：公域 2,118,611 单 / 855,680 人、私域 5,431,729 单 / 1,845,504 人，**`mem_id` 空值均为 0** → 按人分渠道组可行。
+
+---
+
+> 关联：[[SQL经验库]] · [[门店即享渠道价值评估-SP4386]] · [[运营数据分析方法论]] · [[数据字典索引]] · [[杭州进店即享售卖分析-2026年12月]]
